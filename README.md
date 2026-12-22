@@ -97,7 +97,7 @@ By default each frame is generated in its own request, with the first frame pass
 ```
 
 **Required:** `description`, `action`, `outputPrefix`
-**Optional:** `frames` (default: 3), `frameDescriptions`, `names`, `size`, `style`, `background` (default: black, see [Backgrounds & transparency](#backgrounds--transparency)), `square`, `useReferenceChain` (default: true), `useTemplate` (default: false), `model`, `references`
+**Optional:** `frames` (default: 3, max 16), `frameDescriptions`, `names`, `size`, `style`, `background` (default: black, see [Backgrounds & transparency](#backgrounds--transparency)), `square`, `useReferenceChain` (default: true), `useTemplate` (default: false), `model`, `references`
 
 ### `forge_background`
 
@@ -145,14 +145,14 @@ Generate up to 16 related sprites in one batch. Items are drawn together on a gr
 
 ### `process_sprite`
 
-Post-process an existing PNG — background removal, auto-crop, sprite sheet splitting.
+Post-process an existing PNG or JPEG: background removal, auto-crop, downscale to pixel-art size, sprite sheet splitting. The input file is never overwritten: without `outputPath` the result is saved next to it as `<name>-processed.png`.
 
 ```
 "Split this sprite sheet into individual frames"
 ```
 
 **Required:** `inputPath`
-**Optional:** `outputPath`, `split`, `names`, `threshold`, `square`, `padding`, `skipCrop`, `skipTransparent`
+**Optional:** `outputPath`, `size` (longest side, default: 64, or 128 per sprite with `split`; `0` keeps the resolution), `split`, `names`, `threshold` (split only), `square`, `padding`, `skipCrop`, `skipTransparent`
 
 ### `optimize_sprite`
 
@@ -189,11 +189,17 @@ Avoid `chromakey` for sprites that are themselves bright green (slimes, leaves, 
 ## Models
 
 | Alias | Model ID | Notes |
-|-------|----------|-------|
-| `nano-banana`, `banana` | nano-banana-pro-preview | **Default** — best for pixel art |
-| `flash`, `gemini-flash` | gemini-3.1-flash-image-preview | Fast, reliable |
-| `pro`, `gemini-pro` | gemini-3-pro-image-preview | Best quality |
-| `25`, `gemini-25` | gemini-2.5-flash-image | Stable fallback |
+|---|---|---|
+| `nano-banana`, `banana`, `pro`, `gemini-pro` | gemini-3-pro-image | **Default**: Nano Banana Pro, best quality |
+| `flash`, `gemini-flash`, `nano-banana-2`, `banana-2` | gemini-3.1-flash-image | Nano Banana 2, fast |
+| `flash-lite` | gemini-3.1-flash-lite-image | Nano Banana 2 Lite, lowest latency |
+| `nano-banana-2.1` | gemini-nano-banana-2.1 | Nano Banana 2.1 |
+| `nano-banana-3`, `banana-3` | gemini-nano-banana-3 | Nano Banana 3, newest |
+| `25`, `gemini-25` | gemini-2.5-flash-image | Legacy; Google shuts it down on 2027-03-15 |
+
+`model` also takes any full Gemini model ID, which is sent to the API unchanged. Every tool response reports the model ID that was really used. A value that is neither an alias nor a possible model ID is rejected before any request.
+
+A request to the API is given up after 120 seconds; set `PIXELFORGE_TIMEOUT_MS` to change that.
 
 ## Prompts
 

@@ -93,9 +93,10 @@ forge_thumbnail
 
 | Alias | Speed | Quality | Notes |
 |-------|-------|---------|-------|
-| `nano-banana` | Fast | Good | Default — best balance |
-| `pro` | Medium | Best | Best quality, use for hero assets |
-| `gemini-flash` | Fast | Good | Good for quick iteration |
+| `nano-banana`, `pro` | Medium | Best | Default (Nano Banana Pro), use for hero assets |
+| `flash` | Fast | Good | Nano Banana 2, good for quick iteration |
+| `flash-lite` | Fastest | Basic | Nano Banana 2 Lite, drafts |
+| `nano-banana-3` | Medium | Best | Newest model |
 
 ## Guidelines
 

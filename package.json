@@ -1,6 +1,6 @@
 {
   "name": "pixelforge-mcp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "mcpName": "io.github.freema/pixelforge-mcp",
   "description": "MCP server that forges pixel art sprites & game assets using Google Gemini",
   "author": "Tomas Grasl",
