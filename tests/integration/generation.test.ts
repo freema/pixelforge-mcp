@@ -92,7 +92,7 @@ describe.skipIf(!HAS_KEY)('Integration: generation tools', () => {
 
       const text = (result.content[0] as { text: string }).text;
       const parsed = JSON.parse(text);
-      expect(parsed.meta.frameCount).toBe(3);
+      expect(parsed.frameCount).toBe(3);
     }
   );
 });
