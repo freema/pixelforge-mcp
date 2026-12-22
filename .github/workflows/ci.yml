@@ -1,10 +1,9 @@
 name: CI
 
+# Manual only. Lint, format, typecheck, tests and build run locally
+# (npm run check:all) and again in publish.yml before every release.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
