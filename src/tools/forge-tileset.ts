@@ -6,7 +6,8 @@ import { decodeImage, encodePNG, detectFormat } from '../pipeline/png.js';
 import { pixelateDownscale, snapToPixelArtSize } from '../pipeline/image-ops.js';
 import { forgeResponse, errorResponse } from '../utils/response-helpers.js';
 import { log } from '../utils/logger.js';
-import { MODEL_ALIASES, DEFAULT_MODEL } from '../engine/models.js';
+import { MODEL_ALIASES, DEFAULT_MODEL, resolveModelId } from '../engine/models.js';
+import { asArgs, requireString, optionalString, optionalNumber } from '../utils/validate.js';
 import { VALID_STYLES } from '../pipeline/prompt-builder.js';
 import type { McpToolResponse, Style, ForgeResult } from '../types/common.js';
 
@@ -47,12 +48,13 @@ export const forgeTilesetTool = {
 
 export async function handleForgeTileset(input: unknown): Promise<McpToolResponse> {
   try {
-    const args = input as Record<string, unknown>;
-    const description = args.description as string;
-    const outputPath = args.outputPath as string;
-    const size = args.size as number | undefined;
+    const args = asArgs(input);
+    const description = requireString(args, 'description');
+    const outputPath = requireString(args, 'outputPath');
+    const size = optionalNumber(args, 'size', { min: 0 });
     const style = (args.style as Style) ?? 'clean';
-    const model = args.model as string | undefined;
+    const model = optionalString(args, 'model');
+    const modelId = resolveModelId(model);
 
     const targetSize = snapToPixelArtSize(size ?? 32);
     const prompt = buildTilesetPrompt(description, style, targetSize);
@@ -93,7 +95,7 @@ export async function handleForgeTileset(input: unknown): Promise<McpToolRespons
     log(
       `Saved: ${outputPath} (${forgeResult.width}x${forgeResult.height}, target: ${targetSize}px)`
     );
-    return forgeResponse([forgeResult], { prompt, model: model ?? DEFAULT_MODEL });
+    return forgeResponse([forgeResult], { prompt, model: modelId });
   } catch (err) {
     return errorResponse(err instanceof Error ? err : new Error(String(err)));
   }

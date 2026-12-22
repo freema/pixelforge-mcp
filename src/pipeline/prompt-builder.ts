@@ -207,9 +207,14 @@ export function buildTemplateAnimationUserPrompt(
  * User prompt for template-guided item kit generation.
  * The system prompt handles layout; this just lists items.
  */
-export function buildItemKitUserPrompt(items: string[]): string {
+export function buildItemKitUserPrompt(items: string[], style: Style = 'clean'): string {
   const numbered = items.map((item, i) => `${i + 1}: ${item}`).join(' ');
-  return `Items: ${numbered}. ${NEGATIVE_ALWAYS}`;
+  return [
+    `Pixel art item sprites, ${STYLE_PRESETS[style]}.`,
+    PIXEL_ART_CORE.join(', ') + '.',
+    `Items: ${numbered}.`,
+    NEGATIVE_ALWAYS,
+  ].join(' ');
 }
 
 // ── Background prompt ─────────────────────────────────────────────────────

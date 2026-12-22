@@ -639,7 +639,8 @@ export function processSprite(
     square?: boolean;
     skipCrop?: boolean;
     skipTransparent?: boolean;
-    maxSize?: number;
+    /** Longest side after downscale; 0 keeps the resolution (default: 64). */
+    size?: number;
   }
 ): ImageData {
   const bgColor = detectBgColor(img.pixels, img.width, img.height);

@@ -12,7 +12,14 @@ import {
 } from '../pipeline/background.js';
 import { forgeResponse, errorResponse } from '../utils/response-helpers.js';
 import { log } from '../utils/logger.js';
-import { MODEL_ALIASES, DEFAULT_MODEL } from '../engine/models.js';
+import { MODEL_ALIASES, DEFAULT_MODEL, resolveModelId } from '../engine/models.js';
+import {
+  asArgs,
+  requireString,
+  optionalString,
+  optionalNumber,
+  optionalStringArray,
+} from '../utils/validate.js';
 import { VALID_STYLES } from '../pipeline/prompt-builder.js';
 import type { McpToolResponse, Style, ForgeResult } from '../types/common.js';
 
@@ -73,16 +80,17 @@ export const forgeSpriteTool = {
 
 export async function handleForgeSprite(input: unknown): Promise<McpToolResponse> {
   try {
-    const args = input as Record<string, unknown>;
-    const description = args.description as string;
-    const outputPath = args.outputPath as string;
-    const size = args.size as number | undefined;
+    const args = asArgs(input);
+    const description = requireString(args, 'description');
+    const outputPath = requireString(args, 'outputPath');
+    const size = optionalNumber(args, 'size', { min: 0 });
     const style = (args.style as Style) ?? 'clean';
     const bgInput = args.background as string | undefined;
     const aspect = (args.aspect as string) ?? '1:1';
     const square = (args.square as boolean) ?? true;
-    const model = args.model as string | undefined;
-    const references = args.references as string[] | undefined;
+    const model = optionalString(args, 'model');
+    const references = optionalStringArray(args, 'references');
+    const modelId = resolveModelId(model);
 
     const bgKey = resolveBackground(bgInput, description);
     const bgColor = bgToRgb(bgKey);
@@ -124,7 +132,7 @@ export async function handleForgeSprite(input: unknown): Promise<McpToolResponse
     };
 
     log(`Saved: ${outputPath} (${result.width}x${result.height}, target: ${targetSize}px)`);
-    return forgeResponse([result], { prompt, model: model ?? DEFAULT_MODEL });
+    return forgeResponse([result], { prompt, model: modelId });
   } catch (err) {
     return errorResponse(err instanceof Error ? err : new Error(String(err)));
   }

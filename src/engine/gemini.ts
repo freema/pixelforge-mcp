@@ -1,6 +1,7 @@
-import { readFile } from 'fs/promises';
-import { resolve, extname } from 'path';
+import { readFile, stat } from 'fs/promises';
+import { resolve } from 'path';
 import { resolveModel, DEFAULT_MODEL } from './models.js';
+import { detectFormat } from '../pipeline/png.js';
 import { log } from '../utils/logger.js';
 import type { GeneratedImage } from '../types/common.js';
 
@@ -12,16 +13,15 @@ function getApiKey(): string {
   return key;
 }
 
-function mimeFromPath(p: string): string {
-  const e = extname(p).toLowerCase();
-  const map: Record<string, string> = {
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.webp': 'image/webp',
-  };
-  return map[e] ?? 'image/png';
+const DEFAULT_TIMEOUT_MS = 120_000;
+const MAX_REFERENCE_BYTES = 15 * 1024 * 1024;
+
+function getTimeoutMs(): number {
+  const raw = Number(process.env.PIXELFORGE_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_TIMEOUT_MS;
 }
+
+const REFERENCE_MIME = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' } as const;
 
 interface RefImage {
   b64: string;
@@ -29,11 +29,26 @@ interface RefImage {
   path: string;
 }
 
+/**
+ * Read reference images. The content of every file is sent to the API, so a
+ * file is accepted only when its signature says it is a PNG, JPEG or WebP
+ * image; the extension is not trusted.
+ */
 export async function loadRefImages(paths: string[]): Promise<RefImage[]> {
   return Promise.all(
     paths.map(async (p) => {
-      const buf = await readFile(resolve(p));
-      return { b64: buf.toString('base64'), mime: mimeFromPath(p), path: p };
+      const abs = resolve(p);
+      const info = await stat(abs).catch(() => null);
+      if (!info || !info.isFile()) throw new Error(`Reference image not found: ${p}`);
+      if (info.size > MAX_REFERENCE_BYTES) {
+        throw new Error(`Reference image is larger than 15 MB: ${p}`);
+      }
+      const buf = await readFile(abs);
+      const format = detectFormat(buf);
+      if (format === 'unknown') {
+        throw new Error(`Reference is not a PNG, JPEG or WebP image and was not sent: ${p}`);
+      }
+      return { b64: buf.toString('base64'), mime: REFERENCE_MIME[format], path: p };
     })
   );
 }
@@ -46,7 +61,8 @@ async function generateViaGemini(
   aspect?: string,
   systemInstruction?: string
 ): Promise<GeneratedImage[]> {
-  const url = `${BASE}/${modelId}:generateContent?key=${getApiKey()}`;
+  const url = `${BASE}/${encodeURIComponent(modelId)}:generateContent`;
+  const apiKey = getApiKey();
 
   const parts: unknown[] = [];
   for (const ref of refs) {
@@ -80,15 +96,29 @@ async function generateViaGemini(
     log(`System instruction: "${systemInstruction.slice(0, 80)}..."`);
   }
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(requestBody),
-  });
+  const timeoutMs = getTimeoutMs();
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      throw new Error(
+        `Gemini API did not answer within ${Math.round(timeoutMs / 1000)} s (model ${modelId}). Set PIXELFORGE_TIMEOUT_MS to wait longer.`,
+        { cause: err }
+      );
+    }
+    throw err;
+  }
 
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Gemini API ${res.status}: ${body}`);
+    throw new Error(`Gemini API ${res.status} (model ${modelId}): ${body}`);
   }
 
   const data = (await res.json()) as {
@@ -124,6 +154,8 @@ export interface GenerateOptions {
 export async function generate(opts: GenerateOptions): Promise<GeneratedImage[]> {
   const modelDef = resolveModel(opts.model ?? DEFAULT_MODEL);
   const count = Math.min(4, Math.max(1, opts.count ?? 1));
+  // Fail before anything is read or sent when the key is missing.
+  getApiKey();
 
   log(`Generating: "${opts.prompt.slice(0, 80)}..."`);
   log(`Model: ${modelDef.id} | Count: ${count}`);
@@ -139,7 +171,7 @@ export async function generate(opts: GenerateOptions): Promise<GeneratedImage[]>
   );
 
   if (!images.length) {
-    throw new Error('No images returned. Try a different model or prompt.');
+    throw new Error(`No images returned by model ${modelDef.id}. Try a different model or prompt.`);
   }
 
   return images;

@@ -1,10 +1,10 @@
-import { writeFile, mkdir } from 'fs/promises';
-import { dirname, resolve } from 'path';
 import { generate } from '../engine/gemini.js';
 import { buildBackgroundPrompt } from '../pipeline/prompt-builder.js';
 import { forgeResponse, errorResponse } from '../utils/response-helpers.js';
 import { log } from '../utils/logger.js';
-import { MODEL_ALIASES, DEFAULT_MODEL } from '../engine/models.js';
+import { MODEL_ALIASES, DEFAULT_MODEL, resolveModelId } from '../engine/models.js';
+import { saveGeneratedImage } from '../utils/save-image.js';
+import { asArgs, requireString, optionalString } from '../utils/validate.js';
 import { VALID_STYLES } from '../pipeline/prompt-builder.js';
 import type { McpToolResponse, Style, ForgeResult } from '../types/common.js';
 
@@ -46,41 +46,23 @@ export const forgeBackgroundTool = {
 
 export async function handleForgeBackground(input: unknown): Promise<McpToolResponse> {
   try {
-    const args = input as Record<string, unknown>;
-    const description = args.description as string;
-    const outputPath = args.outputPath as string;
-    const aspect = args.aspect as string;
+    const args = asArgs(input);
+    const description = requireString(args, 'description');
+    const outputPath = requireString(args, 'outputPath');
+    const aspect = requireString(args, 'aspect');
     const style = (args.style as Style) ?? 'clean';
-    const model = args.model as string | undefined;
+    const model = optionalString(args, 'model');
+    const modelId = resolveModelId(model);
 
     const prompt = buildBackgroundPrompt(description, style, aspect);
     log(`Prompt: ${prompt}`);
 
     const images = await generate({ prompt, model, aspect });
     const imgBuf = Buffer.from(images[0]!.b64, 'base64');
+    const result: ForgeResult = await saveGeneratedImage(imgBuf, outputPath);
 
-    const absPath = resolve(outputPath);
-    await mkdir(dirname(absPath), { recursive: true });
-    await writeFile(absPath, imgBuf);
-
-    const result: ForgeResult = {
-      path: outputPath,
-      width: 0,
-      height: 0,
-      size: imgBuf.length,
-    };
-
-    try {
-      const { decodeImage } = await import('../pipeline/png.js');
-      const decoded = decodeImage(imgBuf);
-      result.width = decoded.width;
-      result.height = decoded.height;
-    } catch {
-      // dimensions unknown, not critical
-    }
-
-    log(`Saved: ${outputPath} (${result.width}x${result.height})`);
-    return forgeResponse([result], { prompt, model: model ?? DEFAULT_MODEL });
+    log(`Saved: ${result.path} (${result.width}x${result.height})`);
+    return forgeResponse([result], { prompt, model: modelId });
   } catch (err) {
     return errorResponse(err instanceof Error ? err : new Error(String(err)));
   }

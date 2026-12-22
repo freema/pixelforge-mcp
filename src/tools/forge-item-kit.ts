@@ -25,9 +25,16 @@ import {
 } from '../pipeline/background.js';
 import { forgeResponse, errorResponse } from '../utils/response-helpers.js';
 import { log } from '../utils/logger.js';
-import { MODEL_ALIASES, DEFAULT_MODEL } from '../engine/models.js';
+import { MODEL_ALIASES, DEFAULT_MODEL, resolveModelId } from '../engine/models.js';
+import {
+  asArgs,
+  requireString,
+  optionalString,
+  optionalNumber,
+  optionalStringArray,
+} from '../utils/validate.js';
 import { VALID_STYLES } from '../pipeline/prompt-builder.js';
-import type { McpToolResponse, ForgeResult } from '../types/common.js';
+import type { McpToolResponse, ForgeResult, Style } from '../types/common.js';
 
 export const forgeItemKitTool = {
   name: 'forge_item_kit',
@@ -87,15 +94,21 @@ export const forgeItemKitTool = {
 
 export async function handleForgeItemKit(input: unknown): Promise<McpToolResponse> {
   try {
-    const args = input as Record<string, unknown>;
-    const items = args.items as string[];
-    const outputPrefix = args.outputPrefix as string;
-    const names = args.names as string[] | undefined;
-    const size = args.size as number | undefined;
-    const bgInput = args.background as string | undefined;
+    const args = asArgs(input);
+    const items = optionalStringArray(args, 'items');
+    if (!items) return errorResponse(new Error('"items" is required'));
+    const outputPrefix = requireString(args, 'outputPrefix');
+    const names = optionalStringArray(args, 'names');
+    const size = optionalNumber(args, 'size', { min: 0 });
+    const style = (optionalString(args, 'style') as Style | undefined) ?? 'clean';
+    if (!VALID_STYLES.includes(style)) {
+      return errorResponse(new Error(`"style" must be one of: ${VALID_STYLES.join(', ')}`));
+    }
+    const bgInput = optionalString(args, 'background');
     const square = (args.square as boolean) ?? true;
-    const model = args.model as string | undefined;
-    const references = args.references as string[] | undefined;
+    const model = optionalString(args, 'model');
+    const references = optionalStringArray(args, 'references');
+    const modelId = resolveModelId(model);
 
     if (items.length === 0) {
       return errorResponse(new Error('items array must not be empty'));
@@ -120,23 +133,26 @@ export async function handleForgeItemKit(input: unknown): Promise<McpToolRespons
 
     const allRefs = [tempTemplatePath, ...(references ?? [])];
     const systemInstruction = buildTemplateSystemPrompt(grid.cols, grid.rows, total, bgHex);
-    const prompt = buildItemKitUserPrompt(items);
+    const prompt = buildItemKitUserPrompt(items, style);
 
     log(`Prompt: ${prompt}`);
     log(`System: ${systemInstruction.slice(0, 80)}...`);
     log(`Grid: ${grid.cols}x${grid.rows}, aspect: ${grid.aspect}`);
     log(`Background: ${bgKey} (rgb: ${bgColor.r},${bgColor.g},${bgColor.b})`);
 
-    const images = await generate({
-      prompt,
-      model,
-      aspect: grid.aspect,
-      references: allRefs,
-      systemInstruction,
-    });
-
-    // Cleanup temp template
-    await unlink(tempTemplatePath).catch(() => {});
+    let images;
+    try {
+      images = await generate({
+        prompt,
+        model,
+        aspect: grid.aspect,
+        references: allRefs,
+        systemInstruction,
+      });
+    } finally {
+      // Cleanup temp template
+      await unlink(tempTemplatePath).catch(() => {});
+    }
 
     const imgBuf = Buffer.from(images[0]!.b64, 'base64');
     const format = detectFormat(imgBuf);
@@ -186,7 +202,7 @@ export async function handleForgeItemKit(input: unknown): Promise<McpToolRespons
 
     return forgeResponse(results, {
       prompt,
-      model: model ?? DEFAULT_MODEL,
+      model: modelId,
       itemCount: itemCells.length,
       grid: `${grid.cols}x${grid.rows}`,
     });

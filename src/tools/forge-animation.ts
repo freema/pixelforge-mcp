@@ -28,7 +28,15 @@ import {
 } from '../pipeline/background.js';
 import { forgeResponse, errorResponse } from '../utils/response-helpers.js';
 import { log } from '../utils/logger.js';
-import { MODEL_ALIASES, DEFAULT_MODEL } from '../engine/models.js';
+import { MODEL_ALIASES, DEFAULT_MODEL, resolveModelId } from '../engine/models.js';
+import {
+  asArgs,
+  requireString,
+  optionalString,
+  optionalNumber,
+  optionalStringArray,
+  MAX_FRAMES,
+} from '../utils/validate.js';
 import { VALID_STYLES } from '../pipeline/prompt-builder.js';
 import type { McpToolResponse, Style, ForgeResult } from '../types/common.js';
 
@@ -50,7 +58,7 @@ export const forgeAnimationTool = {
       },
       frames: {
         type: 'number',
-        description: 'Number of animation frames (default: 3)',
+        description: `Number of animation frames, 1-${MAX_FRAMES} (default: 3). In the default reference-chain mode every frame is one paid API request.`,
       },
       frameDescriptions: {
         type: 'array',
@@ -115,21 +123,23 @@ export const forgeAnimationTool = {
 
 export async function handleForgeAnimation(input: unknown): Promise<McpToolResponse> {
   try {
-    const args = input as Record<string, unknown>;
-    const description = args.description as string;
-    const action = args.action as string;
-    const frameCount = (args.frames as number) ?? 3;
-    const frameDescriptions = args.frameDescriptions as string[] | undefined;
-    const outputPrefix = args.outputPrefix as string;
-    const names = args.names as string[] | undefined;
+    const args = asArgs(input);
+    const description = requireString(args, 'description');
+    const action = requireString(args, 'action');
+    const frameCount =
+      optionalNumber(args, 'frames', { min: 1, max: MAX_FRAMES, integer: true }) ?? 3;
+    const frameDescriptions = optionalStringArray(args, 'frameDescriptions');
+    const outputPrefix = requireString(args, 'outputPrefix');
+    const names = optionalStringArray(args, 'names');
     const style = (args.style as Style) ?? 'clean';
-    const bgInput = args.background as string | undefined;
-    const size = args.size as number | undefined;
+    const bgInput = optionalString(args, 'background');
+    const size = optionalNumber(args, 'size', { min: 0 });
     const square = (args.square as boolean) ?? true;
     const useTemplate = (args.useTemplate as boolean) ?? false;
     const useReferenceChain = (args.useReferenceChain as boolean) ?? true;
-    const model = args.model as string | undefined;
-    const references = args.references as string[] | undefined;
+    const model = optionalString(args, 'model');
+    const references = optionalStringArray(args, 'references');
+    const modelId = resolveModelId(model);
 
     const bgKey = resolveBackground(bgInput, description);
     const bgColor = bgToRgb(bgKey);
@@ -173,12 +183,17 @@ export async function handleForgeAnimation(input: unknown): Promise<McpToolRespo
 
         log(`Frame ${i} (${name}): ${frameDesc}`);
 
-        const images = await generate({
-          prompt: framePrompt,
-          model,
-          aspect: '1:1',
-          references: frameRefs.length ? frameRefs : undefined,
-        });
+        let images;
+        try {
+          images = await generate({
+            prompt: framePrompt,
+            model,
+            aspect: '1:1',
+            references: frameRefs.length ? frameRefs : undefined,
+          });
+        } catch (err) {
+          return partialAnimationError(err, i, frameCount, results);
+        }
 
         const imgBuf = Buffer.from(images[0]!.b64, 'base64');
         const format = detectFormat(imgBuf);
@@ -216,7 +231,7 @@ export async function handleForgeAnimation(input: unknown): Promise<McpToolRespo
 
       return forgeResponse(results, {
         prompt: `reference-chain: ${frameCount} individual frames`,
-        model: model ?? DEFAULT_MODEL,
+        model: modelId,
         frameCount: results.length,
         useTemplate: false,
       });
@@ -265,17 +280,20 @@ export async function handleForgeAnimation(input: unknown): Promise<McpToolRespo
     log(`Prompt: ${prompt}`);
     log(`Background: ${bgKey} (rgb: ${bgColor.r},${bgColor.g},${bgColor.b})`);
 
-    const images = await generate({
-      prompt,
-      model,
-      aspect: useTemplate ? computeGridLayout(frameCount).aspect : '4:3',
-      references: allRefs.length ? allRefs : undefined,
-      systemInstruction,
-    });
-
-    // Cleanup temp template
-    if (tempTemplatePath) {
-      await unlink(tempTemplatePath).catch(() => {});
+    let images;
+    try {
+      images = await generate({
+        prompt,
+        model,
+        aspect: useTemplate ? computeGridLayout(frameCount).aspect : '4:3',
+        references: allRefs.length ? allRefs : undefined,
+        systemInstruction,
+      });
+    } finally {
+      // Cleanup temp template
+      if (tempTemplatePath) {
+        await unlink(tempTemplatePath).catch(() => {});
+      }
     }
 
     const imgBuf = Buffer.from(images[0]!.b64, 'base64');
@@ -342,11 +360,34 @@ export async function handleForgeAnimation(input: unknown): Promise<McpToolRespo
 
     return forgeResponse(results, {
       prompt,
-      model: model ?? DEFAULT_MODEL,
+      model: modelId,
       frameCount: frameDatas.length,
       useTemplate,
     });
   } catch (err) {
     return errorResponse(err instanceof Error ? err : new Error(String(err)));
   }
+}
+
+/**
+ * A reference-chain animation is one paid request per frame. When a later
+ * frame fails, the frames already written stay on disk, so the error names them.
+ */
+function partialAnimationError(
+  err: unknown,
+  failedIndex: number,
+  frameCount: number,
+  saved: ForgeResult[]
+): McpToolResponse {
+  const message = err instanceof Error ? err.message : String(err);
+  if (saved.length === 0) return errorResponse(new Error(message));
+  const payload = {
+    error: `Frame ${failedIndex + 1} of ${frameCount} failed: ${message}`,
+    savedFrames: saved,
+    note: `${saved.length} frame(s) were generated and saved before the failure; they are listed in savedFrames.`,
+  };
+  return {
+    content: [{ type: 'text', text: `Error: ${JSON.stringify(payload, null, 2)}` }],
+    isError: true,
+  };
 }
